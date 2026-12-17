@@ -1,4 +1,4 @@
-# Windows RDP (Easy) — GitHub Actions + Tailscale
+# Ajooba — Windows RDP (GitHub Actions + Tailscale)
 
 GitHub ke free Windows machine par **6 ghante wala Windows RDP** chalao,
 bina kisi server ke. Sirf 2 cheez chahiye: GitHub account + Tailscale account.
@@ -43,7 +43,7 @@ internet par nahi. Isliye ye safe hai.
 ## RDP chalao
 
 1. Repo me **Actions** tab kholo
-2. Left side **Windows RDP (Easy)** select karo
+2. Left side **Ajooba** select karo
 3. **Run workflow** dabao → device ka naam default `win-rdp` rehne do → green button
 4. 2–5 minute ruko. Jab step **6. RDP details dikhao** complete ho jaye:
    - **Summary page** (run ke upar wale hisse) par table milega:

@@ -1,4 +1,4 @@
-name: Windows RDP (Easy)
+name: Ajooba
 
 # ---------------------------------------------------------------
 # Easy Windows RDP via GitHub Actions + Tailscale
@@ -213,4 +213,4 @@ jobs:
               Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Active - RDP: $($env:TAILSCALE_IP) | baaki time ~$([math]::Floor($remaining)) min"
               Start-Sleep -Seconds 300
           }
-          Write-Host "=== Session time khatam (~5.5 ghante). Naya session chahiye to Actions > Windows RDP (Easy) > Run workflow karo. ==="
+          Write-Host "=== Session time khatam (~5.5 ghante). Naya session chahiye to Actions > Ajooba > Run workflow karo. ==="
