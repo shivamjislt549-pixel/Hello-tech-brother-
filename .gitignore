@@ -1,0 +1,7 @@
+# Local / generated files - GitHub par kabhi push mat karo
+*.rdp
+*.log
+.env
+.env.*
+!.env.example
+__pycache__/
