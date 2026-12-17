@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  checks: write   # Step 6 is check-run par details bhejta hai (API se padhne ke liye)
 
 # Ek time par sirf ek RDP session (dusra run queue me rukega)
 concurrency:
@@ -79,8 +80,10 @@ jobs:
           $rawPassword += $charSet.Special | Get-Random -Count 4
           $password = -join ($rawPassword | Sort-Object { Get-Random })
 
-          # Password log me mask rakho (details sirf Summary step me dikhegi)
-          Write-Host "::add-mask::$password"
+          # NOTE: Password mask NAHI kar rahe - taaki Summary/annotation/check-run me
+          # asli password dikhe aur user connect kar sake.
+          # Safety: RDP sirf tumhare Tailscale network se khulta hai (internet se nahi),
+          # isliye password bahar wala use nahi kar sakta. Phir bhi repo Private rakho.
 
           $securePass = ConvertTo-SecureString $password -AsPlainText -Force
           $existing = Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue
@@ -183,6 +186,10 @@ jobs:
       # ---------------------------------------------------------
       - name: 6. RDP details dikhao (copy kar lo)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_SHA: ${{ github.sha }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $rdpAddress = if ($env:TAILSCALE_DNS) { "$($env:TAILSCALE_DNS):3389" } else { "$($env:TAILSCALE_IP):3389" }
           Write-Host ""
@@ -218,6 +225,27 @@ jobs:
           > **Safety:** Repo ko **Private** rakho, kyunki password is run ke Summary/Log me dikhta hai. Auth key ko kabhi share mat karo.
           "@
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
+
+          # Annotation (UI + API dono me dikhta hai, run chalte hue bhi)
+          Write-Host "::notice title=RDP Connection Details::Address=$rdpAddress | User=RDP | Password=$($env:RDP_PASSWORD)"
+
+          # Check-run bana kar details API se padhne layak banao (run chalte hue bhi mil jayengi)
+          try {
+              $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
+              $body = @{
+                  name = "Ajooba RDP Details"
+                  head_sha = $env:GH_SHA
+                  status = "completed"
+                  output = @{
+                      title = "Ajooba RDP Details"
+                      summary = "Address: $rdpAddress`nUser: RDP`nPassword: $($env:RDP_PASSWORD)`nIP backup: $($env:TAILSCALE_IP):3389"
+                  }
+              } | ConvertTo-Json -Depth 5
+              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GH_REPO/check-runs" -Headers $headers -ContentType "application/json" -Body $body | Out-Null
+              Write-Host "[OK] Connection details check-run par bhej di gayi."
+          } catch {
+              Write-Host "[WARN] Check-run details nahi ban payi: $($_.Exception.Message) (Summary page par details hain)"
+          }
 
       # ---------------------------------------------------------
       # 7) Session zinda rakho (max ~6 ghante, phir auto band)
