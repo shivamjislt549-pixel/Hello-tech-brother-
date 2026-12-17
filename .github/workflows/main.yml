@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       device_name:
-        description: "Tailscale device ka naam (letters/numbers/-) - default: win-rdp"
+        description: "Tailscale device ka naam (letters/numbers/-) - default: ajooba"
         required: true
-        default: "win-rdp"
+        default: "ajooba"
         type: string
 
 permissions:
@@ -113,6 +113,20 @@ jobs:
               exit 1
           }
           Write-Host "[OK] Tailscale install ho gaya."
+          # AUTO-CONNECT: service Automatic par rakho, khud start + connect hoga.
+          # Manual "tailscale up" dabane ki zaroorat nahi, service khud judta hai.
+          try {
+              Set-Service -Name "Tailscale" -StartupType Automatic -ErrorAction Stop
+              Start-Service -Name "Tailscale" -ErrorAction SilentlyContinue
+              for ($i = 1; $i -le 12; $i++) {
+                  $svc = Get-Service -Name "Tailscale" -ErrorAction SilentlyContinue
+                  if ($svc -and $svc.Status -eq "Running") { break }
+                  Start-Sleep -Seconds 5
+              }
+              Write-Host "[OK] Tailscale service auto-start (Automatic) par hai - auto-connect ready."
+          } catch {
+              Write-Host "[WARN] Tailscale auto-start set nahi hua ($($_.Exception.Message)) - phir bhi up command se connect try hoga."
+          }
 
       # ---------------------------------------------------------
       # 5) Tailscale connect + IP lo
@@ -125,11 +139,15 @@ jobs:
         run: |
           $tsExe = "$env:ProgramFiles\Tailscale\tailscale.exe"
           $cleanName = ($env:TS_DEVICE -replace '[^A-Za-z0-9-]', '').Trim('-')
-          if ([string]::IsNullOrWhiteSpace($cleanName)) { $cleanName = "win-rdp" }
-          $hostName = "$cleanName-$env:GITHUB_RUN_ID"
+          if ([string]::IsNullOrWhiteSpace($cleanName)) { $cleanName = "ajooba" }
+          # Har run par SAME naam (ajooba) - taaki .rdp file / naam har baar kaam kare,
+          # roz naya IP/URL manually daalne ki zaroorat na pade.
+          # (Ek time par ek hi run chalta hai - concurrency group - isliye naam clash nahi hota.)
+          $hostName = $cleanName
           if ($hostName.Length -gt 50) { $hostName = $hostName.Substring(0, 50) }
 
-          & $tsExe up --authkey=$env:TS_AUTH_KEY --hostname=$hostName --accept-dns=false
+          # AUTO-CONNECT: auth key se khud jud jao, MagicDNS ON (naam se connect hoga)
+          & $tsExe up --authkey=$env:TS_AUTH_KEY --hostname=$hostName --accept-dns=true
           if ($LASTEXITCODE -ne 0) {
               Write-Host "::error title=Tailscale connect fail::Auth key galat/expired ho sakti hai. tailscale.com > Settings > Keys se naya auth key banao (Ephemeral ON) aur secret update karo."
               & $tsExe status
@@ -148,7 +166,17 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_ENV -Value "TAILSCALE_IP=$tsIP"
           Add-Content -Path $env:GITHUB_ENV -Value "TAILSCALE_HOSTNAME=$hostName"
-          Write-Host "[OK] Tailscale connected: $tsIP (device: $hostName)"
+
+          # MagicDNS naam lo (jaise: ajooba.tail1234.ts.net) - IP yaad rakhne ki tension khatam.
+          # Naam na mile (MagicDNS band ho to) to IP hi address banega.
+          $tsDNS = $null
+          try {
+              $tsStatus = (& $tsExe status --json 2>$null) | ConvertFrom-Json
+              if ($tsStatus.Self.DNSName) { $tsDNS = $tsStatus.Self.DNSName.TrimEnd('.') }
+          } catch { Write-Host "[WARN] MagicDNS naam nahi mila, IP use hoga." }
+          if (-not $tsDNS) { $tsDNS = $tsIP }
+          Add-Content -Path $env:GITHUB_ENV -Value "TAILSCALE_DNS=$tsDNS"
+          Write-Host "[OK] Auto-connected: $tsIP | naam: $tsDNS (device: $hostName)"
 
       # ---------------------------------------------------------
       # 6) Access info dikhao - Log me bhi, Summary page par bhi
@@ -156,30 +184,34 @@ jobs:
       - name: 6. RDP details dikhao (copy kar lo)
         shell: pwsh
         run: |
+          $rdpAddress = if ($env:TAILSCALE_DNS) { "$($env:TAILSCALE_DNS):3389" } else { "$($env:TAILSCALE_IP):3389" }
           Write-Host ""
           Write-Host "=================================================="
-          Write-Host "  RDP ADDRESS : $($env:TAILSCALE_IP):3389"
+          Write-Host "  RDP ADDRESS : $rdpAddress"
+          Write-Host "  IP (backup) : $($env:TAILSCALE_IP):3389"
           Write-Host "  USERNAME    : RDP"
           Write-Host "  PASSWORD    : $($env:RDP_PASSWORD)"
-          Write-Host "  DEVICE      : $($env:TAILSCALE_HOSTNAME)"
+          Write-Host "  DEVICE      : $($env:TAILSCALE_HOSTNAME) (auto-connect ON)"
           Write-Host "=================================================="
+          Write-Host "Naam wala address use karo - IP manually daalne ki zaroorat nahi."
           Write-Host "Yehi details upar is run ke Summary page par bhi hain."
 
           $summary = @"
-          ## Windows RDP ready hai
+          ## Ajooba RDP ready hai (auto-connect ON)
 
           | Cheez | Value |
           |---|---|
-          | **RDP Address** | ``$($env:TAILSCALE_IP):3389`` |
+          | **RDP Address (naam wala - yahi use karo)** | ``$rdpAddress`` |
+          | **IP (backup)** | ``$($env:TAILSCALE_IP):3389`` |
           | **Username** | ``RDP`` |
           | **Password** | ``$($env:RDP_PASSWORD)`` |
           | **Tailscale device** | ``$($env:TAILSCALE_HOSTNAME)`` |
 
-          ### Connect kaise karein?
-          1. Apne PC/phone par **Tailscale ON** karo (usi account se, jisse auth key bani thi)
-          2. Windows: ``Win + R`` > ``mstsc`` > upar wali address daalo > Connect
-          3. Android: RD Client app > PC add karo > address/username/password daalo
-          4. Ya repo ki ``make-rdp-file.py`` chala kar double-click wali ``.rdp`` file banao
+          ### Connect kaise karein? (manually IP/URL nahi daalna padega)
+          1. Apne PC/phone par Tailscale **auto-connect** ek baar ON karo (README me Step 3B dekho) - phir roz khud jud jayega
+          2. Sabse easy: repo ki ``make-rdp-file.py`` naam wali address ke saath ek baar chalao, phir ``windows-rdp.rdp`` par double-click - bas!
+          3. Ya Windows: ``Win + R`` > ``mstsc`` > naam wali address daalo > Connect
+          4. Android: RD Client app > PC add karo > naam wali address/username/password daalo
 
           > Session GitHub ke rule se **max ~6 ghante** chalega. Khatam hone par Actions se workflow dobara Run karo - naya IP/password milega.
           >
@@ -198,19 +230,27 @@ jobs:
           $tsExe = "$env:ProgramFiles\Tailscale\tailscale.exe"
           $start = Get-Date
           $maxMinutes = 330   # 360 min GitHub limit se 30 min pehle khud ruk jayega
-          Write-Host "=== RDP SESSION ACTIVE ==="
-          Write-Host "RDP: $($env:TAILSCALE_IP):3389 (User: RDP)"
+          $addrForLog = if ($env:TAILSCALE_DNS) { $env:TAILSCALE_DNS } else { $env:TAILSCALE_IP }
+          Write-Host "=== RDP SESSION ACTIVE (auto-connect + auto-reconnect ON) ==="
+          Write-Host "RDP: ${addrForLog}:3389 (User: RDP)"
           while (((Get-Date) - $start).TotalMinutes -lt $maxMinutes) {
               $rdpSvc = Get-Service TermService -ErrorAction SilentlyContinue
               if ($rdpSvc -and $rdpSvc.Status -ne "Running") { Start-Service TermService -ErrorAction SilentlyContinue }
+              # AUTO-RECONNECT: disconnect ho to khud 3 baar try karke wapas jodo
               & $tsExe status *> $null
               if ($LASTEXITCODE -ne 0) {
-                  Write-Host "[WARN] Tailscale disconnect laga, dubara connect kar raha hoon..."
-                  & $tsExe up --authkey=$env:TS_AUTH_KEY --accept-dns=false | Out-Null
+                  Write-Host "[WARN] Tailscale disconnect laga, auto-reconnect kar raha hoon..."
+                  for ($try = 1; $try -le 3; $try++) {
+                      Start-Service -Name "Tailscale" -ErrorAction SilentlyContinue
+                      & $tsExe up --authkey=$env:TS_AUTH_KEY --accept-dns=true | Out-Null
+                      & $tsExe status *> $null
+                      if ($LASTEXITCODE -eq 0) { Write-Host "[OK] Tailscale auto-reconnect ho gaya (try $try)."; break }
+                      Start-Sleep -Seconds 10
+                  }
               }
               $elapsed = (Get-Date) - $start
               $remaining = $maxMinutes - $elapsed.TotalMinutes
-              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Active - RDP: $($env:TAILSCALE_IP) | baaki time ~$([math]::Floor($remaining)) min"
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Active - RDP: $addrForLog | baaki time ~$([math]::Floor($remaining)) min"
               Start-Sleep -Seconds 300
           }
           Write-Host "=== Session time khatam (~5.5 ghante). Naya session chahiye to Actions > Ajooba > Run workflow karo. ==="

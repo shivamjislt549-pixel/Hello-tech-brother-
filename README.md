@@ -38,39 +38,58 @@ Jis PC/phone se connect karna hai, usi Tailscale account se login karke ON karo:
 Yahi sabse important step hai — RDP sirf tumhare Tailscale network ke andar khulta hai,
 internet par nahi. Isliye ye safe hai.
 
+### Step 3B — Auto-connect ON karo (ek baar, phir roz manually kuch nahi) ⭐
+Workflow side Tailscale **khud auto-connect** hota hai (auth key se), aur disconnect
+ho to khud wapas jud jata hai. Tumhare device par bhi ek baar ye setting kar lo,
+phir roz manually connect karne ki zaroorat nahi:
+
+- **Windows PC:** Tailscale install hone par uski service **Automatic** rehti hai —
+  PC restart ho tab bhi khud chal padti hai. Bas ek baar app se login kar lo.
+  (Check: `services.msc` → Tailscale → Startup type: Automatic. App setting me
+  "Start on login" bhi ON kar do.)
+- **Android:** Tailscale app me toggle ON karo, phir phone Settings →
+  Network & internet → VPN → Tailscale ⚙️ → **Always-on VPN: ON**.
+  Battery settings me Tailscale ko **Unrestricted** karo taaki system use band na kare.
+- **iPhone/iPad:** Tailscale app ON karo → iOS Settings → General → VPN →
+  Tailscale (i) → **Connect On Demand: ON**.
+- **Mac:** Tailscale app ko Login Items me add karo (open at login) — ek baar login ke baad khud judta rahega.
+
+Iske baad roz bas `.rdp` file double-click karna hai — **manually IP/URL daalne ki zaroorat nahi** (neeche dekho).
+
 ---
 
 ## RDP chalao
 
 1. Repo me **Actions** tab kholo
 2. Left side **Ajooba** select karo
-3. **Run workflow** dabao → device ka naam default `win-rdp` rehne do → green button
+3. **Run workflow** dabao → device ka naam default `ajooba` rehne do → green button
 4. 2–5 minute ruko. Jab step **6. RDP details dikhao** complete ho jaye:
    - **Summary page** (run ke upar wale hisse) par table milega:
-     - Address: `100.x.x.x:3389`
+     - Address (naam wala): `ajooba.tailxxxx.ts.net:3389` ← **yahi use karo, har run par same naam**
+     - IP (backup): `100.x.x.x:3389`
      - Username: `RDP`
      - Password: har run par **naya** random password
 5. Password copy kar lo, phir connect karo 👇
 
-### Connect kaise karein?
+### Connect kaise karein? (roz manually IP nahi daalna padega)
 
-**Windows PC (sabse easy):**
-1. `Win + R` dabao → `mstsc` likho → Enter
-2. Computer me address daalo, jaise `100.100.100.100:3389` → Connect
-3. Username `RDP` aur diya hua password daalo
-
-**Ek-click file banao (Windows):**
+**Ek-click file banao (Windows) — bas ek baar:**
 ```powershell
-python make-rdp-file.py --address 100.100.100.100:3389
-# phir windows-rdp.rdp file par double-click karo
+python make-rdp-file.py --address ajooba.tailxxxx.ts.net:3389
+# phir windows-rdp.rdp file par double-click karo - roz yahi file chalegi
 ```
+
+**Windows PC (bina file ke):**
+1. `Win + R` dabao → `mstsc` likho → Enter
+2. Computer me naam wali address daalo, jaise `ajooba.tailxxxx.ts.net:3389` → Connect
+3. Username `RDP` aur diya hua password daalo
 
 **Android:** RD Client app → Add PC → address, username, password daalo
 **Mac:** Microsoft Remote Desktop app → Add PC → wahi details
 
 > Session **max ~6 ghante** chalega (GitHub ka rule hai, isse zyada kisi
 > free runner par nahi milta). Time khatam? Actions se workflow dobara Run karo —
-> naya IP + naya password milega.
+> naam same rahega (`ajooba...`), sirf naya password milega. Purani `.rdp` file chalti rahegi!
 
 ---
 
@@ -86,8 +105,10 @@ python make-rdp-file.py --address 100.100.100.100:3389
 | Tailscale purana version (1.82.0) hardcode | Latest stable khud aata hai |
 | IP na mile to fail, pata nahi kyun | 30 baar try + saaf error message |
 | Infinite loop, kab band hoga pata nahi | ~5.5 ghante ke baad khud graceful band, baaki time log me dikhta rehta hai |
-| Device naam fixed/awkward | Run se pehle naam badal sakte ho (default `win-rdp`) |
+| Device naam fixed/awkward | Run se pehle naam badal sakte ho (default `ajooba`) |
 | 2 run ek saath chal jate the | Ek time par ek hi session (`concurrency`) |
+| Tailscale manually connect karna padta tha | **Auto-connect ON** — service Automatic + auto-reconnect (disconnect ho to khud jud jata hai) |
+| Roz IP/URL manually daalna padta tha | **MagicDNS naam** (`ajooba.tailxxxx.ts.net`) — ek baar `.rdp` file banao, roz double-click |
 
 Original workflow bilkul delete nahi hui — same file hai
 (`.github/workflows/main.yml`), same secret naam hai `TAILSCALE_AUTH_KEY`,
@@ -102,6 +123,8 @@ same user hai `RDP`. Sirf easy aur sahi bana diya hai.
 | "TAILSCALE_AUTH_KEY secret missing" error | Step 2 dobara karo — naam bilkul `TAILSCALE_AUTH_KEY` hona chahiye |
 | "Tailscale connect fail" | Auth key expire/galat hai. Tailscale → Settings → Keys → naya key (Ephemeral ON) banao, secret update karo |
 | RDP connect nahi ho raha | Apne PC/phone par Tailscale **ON** hai? Usi account se login ho? Address me `:3389` hai? |
+| Naam (`ajooba...ts.net`) se connect nahi ho raha | Device par Tailscale ka MagicDNS ON karo (app settings), ya backup IP `100.x.x.x:3389` use karo. Step 3B wali auto-connect setting bhi check karo |
+| Tailscale khud jud nahi raha (phone par) | Android: Always-on VPN ON + Battery Unrestricted. iPhone: Connect On Demand ON. Windows: service Automatic + "Start on login" ON |
 | "Tailscale IP nahi mila" | Workflow dobara Run karo (kabhi-kabhi network slow hota hai) |
 | Password galat bol raha hai | Har run ka password naya hota hai. Ussi run ke Summary page wala password use karo |
 | 6 ghante baad band ho gaya | Normal hai. Dobara Run workflow karo |
