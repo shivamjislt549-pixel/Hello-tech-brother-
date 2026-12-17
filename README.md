@@ -14,9 +14,13 @@ bina kisi server ke. Sirf 2 cheez chahiye: GitHub account + Tailscale account.
 1. https://tailscale.com par free account banao / login karo
 2. **Settings → Keys → Generate auth key**
 3. Banate time:
-   - **Reusable** — ON kar sakte ho (taaki har run par naya key na banana pade)
+   - **Reusable** — **ON lazmi hai** ⭐ (OFF rakha to key sirf EK run chalegi, dusre run par auto-connect fail hoga aur har baar naya key banana padega)
    - **Ephemeral** — ON rakho (run khatam = device khud delete, saaf-suthra)
    - Expiry — jitni lambi mile utni set karo (key expire = RDP fail)
+5. (Ek baar) Agar Tailscale admin me **device approval ON** hai to use OFF kar do:
+   Admin console → Settings → Device management → "Require approval for new devices" OFF.
+   Isse har run ka device khud auto-approve hoga, manual click nahi padega.
+   (Approval ON rakhna hai to Step 2 wala optional API token do — workflow khud approve karega.)
 4. Key copy kar lo (ek hi baar dikhti hai)
 
 ### Step 2 — GitHub secret daalo
@@ -25,6 +29,12 @@ bina kisi server ke. Sirf 2 cheez chahiye: GitHub account + Tailscale account.
    - Name: `TAILSCALE_AUTH_KEY`
    - Value: Step 1 wali key paste karo
 3. Save karo ✅
+
+**Optional (sirf agar device approval ON rakha hai):** ek dusra secret
+`TAILSCALE_API_TOKEN` bhi daal sakte ho — Tailscale Admin → Settings → Keys →
+"Generate access token" (OAuth client me `devices:write` scope ke saath).
+Workflow phir har run par device **khud auto-approve** kar dega, manual click zero.
+Na daalo to bhi chalega — upar Step 1 wala approval-OFF tareeka kaafi hai.
 
 > ⚠️ **Repo ko Private kar do:** Settings → Danger Zone → Change visibility → Private.
 > Kyunki run ka password Summary/Log me dikhta hai (sirf tumhe dikhe, sabko nahi).

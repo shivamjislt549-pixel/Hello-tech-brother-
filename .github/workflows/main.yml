@@ -18,6 +18,7 @@ on:
 permissions:
   contents: read
   checks: write   # Step 6 is check-run par details bhejta hai (API se padhne ke liye)
+  issues: write   # Step 6 backup ke liye ek issue par bhi details bhejta hai (API se padhne ke liye)
 
 # Ek time par sirf ek RDP session (dusra run queue me rukega)
 concurrency:
@@ -138,6 +139,9 @@ jobs:
         shell: pwsh
         env:
           TS_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+          # OPTIONAL: Tailscale API/OAuth token (devices:write) ho to device khud auto-approve ho jayega.
+          # Na ho to koi baat nahi - neeche saaf warning milegi (ek baar admin me approval OFF karna best hai).
+          TS_API_TOKEN: ${{ secrets.TAILSCALE_API_TOKEN }}
           TS_DEVICE: ${{ inputs.device_name }}
         run: |
           $tsExe = "$env:ProgramFiles\Tailscale\tailscale.exe"
@@ -149,10 +153,19 @@ jobs:
           $hostName = $cleanName
           if ($hostName.Length -gt 50) { $hostName = $hostName.Substring(0, 50) }
 
-          # AUTO-CONNECT: auth key se khud jud jao, MagicDNS ON (naam se connect hoga)
-          & $tsExe up --authkey=$env:TS_AUTH_KEY --hostname=$hostName --accept-dns=true
-          if ($LASTEXITCODE -ne 0) {
-              Write-Host "::error title=Tailscale connect fail::Auth key galat/expired ho sakti hai. tailscale.com > Settings > Keys se naya auth key banao (Ephemeral ON) aur secret update karo."
+          # AUTO-CONNECT (koi browser link / manual login nahi - sirf auth key):
+          # Service khud start, phir auth key se khud jud jao. Fail ho to service restart karke 3 baar try.
+          $connected = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Start-Service -Name "Tailscale" -ErrorAction SilentlyContinue
+              & $tsExe up --authkey=$env:TS_AUTH_KEY --hostname=$hostName --accept-dns=true
+              if ($LASTEXITCODE -eq 0) { $connected = $true; break }
+              Write-Host "[WARN] Tailscale up try $attempt fail. Service restart karke dobara try..."
+              Restart-Service -Name "Tailscale" -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 10
+          }
+          if (-not $connected) {
+              Write-Host "::error title=Tailscale connect fail::Auth key galat/expired/single-use ho sakti hai. tailscale.com > Settings > Keys se NAYA key banao: Reusable ON, Ephemeral ON, lambi expiry. Phir GitHub secret TAILSCALE_AUTH_KEY update karo."
               & $tsExe status
               exit 1
           }
@@ -181,6 +194,27 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TAILSCALE_DNS=$tsDNS"
           Write-Host "[OK] Auto-connected: $tsIP | naam: $tsDNS (device: $hostName)"
 
+          # AUTO-APPROVE (agar device approval ON hai to manual click khatam):
+          # TAILSCALE_API_TOKEN secret (devices:write) ho to is device ko API se khud approve kar do.
+          # Token na ho to sirf warning - detail README me hai.
+          if (-not [string]::IsNullOrWhiteSpace($env:TS_API_TOKEN)) {
+              try {
+                  $devId = $null
+                  try { $devId = ((& $tsExe status --json 2>$null) | ConvertFrom-Json).Self.ID } catch {}
+                  if ($devId) {
+                      $h = @{ Authorization = "Bearer $env:TS_API_TOKEN"; "User-Agent" = "ajooba-rdp-workflow" }
+                      Invoke-RestMethod -Method Post -Uri "https://api.tailscale.com/api/v2/device/$devId/authorize" -Headers $h -ContentType "application/json" -Body '{}' | Out-Null
+                      Write-Host "[OK] Device auto-approve ho gaya (koi manual click nahi)."
+                  } else {
+                      Write-Host "[WARN] Device ID nahi mila, auto-approve skip."
+                  }
+              } catch {
+                  Write-Host "[WARN] Auto-approve fail ($($_.Exception.Message)) - agar RDP na chale to tailscale.com Admin > Machines me 'ajooba' Approve karo."
+              }
+          } else {
+              Write-Host "[INFO] TAILSCALE_API_TOKEN nahi mila (auto-approve ke liye). Agar is tailnet me device approval ON hai aur RDP na chale, to ek baar tailscale.com Admin > Machines me device Approve karo - YA permanent fix: Admin > Settings > Device management me 'Require approval' OFF karo, phir har run khud jud jayega."
+          }
+
       # ---------------------------------------------------------
       # 6) Access info dikhao - Log me bhi, Summary page par bhi
       # ---------------------------------------------------------
@@ -190,6 +224,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_SHA: ${{ github.sha }}
           GH_REPO: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
         run: |
           $rdpAddress = if ($env:TAILSCALE_DNS) { "$($env:TAILSCALE_DNS):3389" } else { "$($env:TAILSCALE_IP):3389" }
           Write-Host ""
@@ -230,21 +265,37 @@ jobs:
           Write-Host "::notice title=RDP Connection Details::Address=$rdpAddress | User=RDP | Password=$($env:RDP_PASSWORD)"
 
           # Check-run bana kar details API se padhne layak banao (run chalte hue bhi mil jayengi)
+          # NOTE: status=completed ke saath conclusion lazmi hai, warna GitHub 422 deta hai.
+          $detailsText = "Address: $rdpAddress`nUser: RDP`nPassword: $($env:RDP_PASSWORD)`nIP backup: $($env:TAILSCALE_IP):3389"
           try {
-              $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
+              $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "User-Agent" = "ajooba-rdp-workflow" }
               $body = @{
                   name = "Ajooba RDP Details"
                   head_sha = $env:GH_SHA
                   status = "completed"
+                  conclusion = "success"
                   output = @{
                       title = "Ajooba RDP Details"
-                      summary = "Address: $rdpAddress`nUser: RDP`nPassword: $($env:RDP_PASSWORD)`nIP backup: $($env:TAILSCALE_IP):3389"
+                      summary = $detailsText
                   }
               } | ConvertTo-Json -Depth 5
               Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GH_REPO/check-runs" -Headers $headers -ContentType "application/json" -Body $body | Out-Null
               Write-Host "[OK] Connection details check-run par bhej di gayi."
           } catch {
               Write-Host "[WARN] Check-run details nahi ban payi: $($_.Exception.Message) (Summary page par details hain)"
+          }
+
+          # BACKUP channel: ek issue par bhi details (check-run fail ho to ye kaam karega, API se turant padh sakte hain)
+          try {
+              $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "User-Agent" = "ajooba-rdp-workflow" }
+              $issueBody = @{
+                  title = "Ajooba RDP Details (run $env:GH_RUN_ID)"
+                  body = "## Ajooba RDP Connection Details`n`n$detailsText`n`nSession ~6 ghante chalega, phir ye details bekaar ho jayengi. Repo Private rakho."
+              } | ConvertTo-Json -Depth 5
+              Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GH_REPO/issues" -Headers $headers -ContentType "application/json" -Body $issueBody | Out-Null
+              Write-Host "[OK] Connection details backup issue par bhej di gayi."
+          } catch {
+              Write-Host "[WARN] Backup issue details nahi ban payi: $($_.Exception.Message) (Summary page par details hain)"
           }
 
       # ---------------------------------------------------------
@@ -264,13 +315,18 @@ jobs:
           while (((Get-Date) - $start).TotalMinutes -lt $maxMinutes) {
               $rdpSvc = Get-Service TermService -ErrorAction SilentlyContinue
               if ($rdpSvc -and $rdpSvc.Status -ne "Running") { Start-Service TermService -ErrorAction SilentlyContinue }
-              # AUTO-RECONNECT: disconnect ho to khud 3 baar try karke wapas jodo
+              # AUTO-RECONNECT: disconnect ho to khud wapas jodo.
+              # Pehle BINA key try (login pehle se machine par hai, key baar-baar nahi khaana),
+              # uske baad hi auth key fallback.
               & $tsExe status *> $null
               if ($LASTEXITCODE -ne 0) {
                   Write-Host "[WARN] Tailscale disconnect laga, auto-reconnect kar raha hoon..."
                   for ($try = 1; $try -le 3; $try++) {
                       Start-Service -Name "Tailscale" -ErrorAction SilentlyContinue
-                      & $tsExe up --authkey=$env:TS_AUTH_KEY --accept-dns=true | Out-Null
+                      & $tsExe up --accept-dns=true *> $null
+                      if ($LASTEXITCODE -ne 0) {
+                          & $tsExe up --authkey=$env:TS_AUTH_KEY --accept-dns=true *> $null
+                      }
                       & $tsExe status *> $null
                       if ($LASTEXITCODE -eq 0) { Write-Host "[OK] Tailscale auto-reconnect ho gaya (try $try)."; break }
                       Start-Sleep -Seconds 10
